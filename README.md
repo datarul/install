@@ -1,6 +1,8 @@
 # Datarul kurulum başlangıcı
 
-Bu dosyalar Datarul tarafından teslim edilir; sunucuda Git deposu veya internetten `git pull` gerekmez.
+Bu dosyalar Datarul tarafından teslim edilir. Erişim varsa `install/` dizini bu deponun klonu olabilir
+(`git clone` → güncelleme `git pull`); `.gitignore` kurulumun kendi dosyalarını izlemez. Git veya internet
+erişimi zorunlu değildir; dosyalar teslim paketiyle de kopyalanabilir.
 
 Kurumun ayırdığı disk altında standart düzen:
 
@@ -45,6 +47,20 @@ Sonraki işlemler seçilen kökün `install/` dizininde `./deploy.sh` ile yürü
 ./deploy.sh run            # etkin uygulamaların tam dağıtımı
 ./deploy.sh help           # bütün komutlar
 ```
+
+## Toolkit güncellemesi
+
+Kurulu toolkit sürümü `mapping.yaml` dosyasındaki `images.toolkit` girdisidir. Yeni sürüm için bu
+girdinin `tag` ve `digest` değerleri Datarul'un verdiği değerlerle güncellenir, ardından `install/`
+dizininde argümansız bootstrap çalıştırılır:
+
+```bash
+git pull           # depo klonuysa: bootstrap.sh ve README güncellemesi
+./bootstrap.sh     # referansı mapping.yaml'dan okur (target, yoksa source; tag; digest)
+```
+
+`mapping.yaml` yoksa veya `images.toolkit` eksikse bootstrap çıkış 2 ile durur; ilk kurulumda referans
+ve dizin açıkça verilir.
 
 Sertifikalar `state/cert/`, TLS dosyaları `state/ssl/` altına konur.
 Registry'ye erişim, gerekli credential'lar ve host ön koşulları kurum tarafından sağlanır.
