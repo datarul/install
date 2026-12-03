@@ -36,6 +36,10 @@ Kurumun ayırdığı disk altında standart düzen:
    ./bootstrap.sh '<registry>/datarul/setup-tui:<version>@sha256:<digest>' /data/datarul/install
    ```
 
+Sürümü sabit (`X.Y.Z` ya da `sha-<commit>` tag'li, ya da digest taşıyan) imaj yerelde varsa indirilmez ve
+registry'ye gidilmez; digest verildiyse yerel imajın digest'i de aynı olmalıdır. Kanal tag'i (`latest`, `dev`)
+ve tag'siz referans digest taşımıyorsa her çağrıda indirilir.
+
 Bootstrap yalnız imajı alır ve export eder; ayar sihirbazı, grup hazırlığı veya deploy başlatmaz.
 `.env`, `mapping.yaml`, sertifikalar ve mevcut kullanıcı verileri export ile değiştirilmemelidir.
 
