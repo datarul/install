@@ -76,6 +76,24 @@ reference_from_mapping() {
     printf '%s:%s%s\n' "$repository" "$tag" "${digest:+@$digest}"
 }
 
+# İçeriği değişmeyen referansın yerelde aranacak hali: digest varsa repository@digest (tag'e bakılmaz),
+# yoksa sürüm (X.Y.Z…) ya da sha-<commit> tag'i. Kanal (latest, dev) ve tag'siz referansta 1 döner:
+# yereldeki imaj eski olabilir, her zaman pull edilir.
+fixed_local_reference() {
+    local reference="$1" name tag
+    name="${reference##*/}"
+    if [[ "$reference" == *@* ]]; then
+        # Registry port'undaki ':' tag değildir; tag yalnız son bölümde aranır.
+        name="${name%%@*}"
+        printf '%s%s@%s\n' "${reference%"${reference##*/}"}" "${name%%:*}" "${reference#*@}"
+        return 0
+    fi
+    [[ "$name" == *:* ]] || return 1
+    tag="${name#*:}"
+    [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([._-].*)?$ || "$tag" =~ ^sha-[0-9a-f]{7,40}$ ]] || return 1
+    printf '%s\n' "$reference"
+}
+
 case "$#" in
     0)
         destination="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -93,8 +111,16 @@ case "$#" in
 esac
 
 command -v docker >/dev/null 2>&1 || { echo 'Hata: Docker gerekli.' >&2; exit 2; }
-docker pull "$image"
-image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+image_id=""
+if local_reference="$(fixed_local_reference "$image")"; then
+    image_id="$(docker image inspect --format '{{.Id}}' "$local_reference" 2>/dev/null)" || image_id=""
+fi
+if [ -n "$image_id" ]; then
+    echo "Yerel imaj kullanılıyor, indirme atlandı: $local_reference"
+else
+    docker pull "$image"
+    image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+fi
 # Export çağıranın UID'siyle ve install dizininin ortak grubuyla çalışır.
 docker run --rm --pull=never --network none \
     --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' "$destination")" \
