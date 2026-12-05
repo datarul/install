@@ -1,70 +1,124 @@
-# Datarul kurulum başlangıcı
+# Datarul kurulum kılavuzu
 
-Bu dosyalar Datarul tarafından teslim edilir. Erişim varsa `install/` dizini bu deponun klonu olabilir
-(`git clone` → güncelleme `git pull`); `.gitignore` kurulumun kendi dosyalarını izlemez. Git veya internet
-erişimi zorunlu değildir; dosyalar teslim paketiyle de kopyalanabilir.
+Bu sayfa Datarul platformunun bir Linux sunucuya ilk kurulumunu ve toolkit güncellemesini anlatır.
+Kurulum dosyaları (`prepare-installation.sh`, `bootstrap.sh`, `deploy.sh` ve `toolkit/`) Datarul'un
+verdiği toolkit imajının içindedir ve imajdan alınır. Bu depo yalnız kılavuzu tutar; klonlanmaz ve
+kurulum dizini olarak kullanılmaz. Sunucuda Git, Python veya sürekli internet erişimi gerekmez.
+
+## Ön koşullar
+
+- Linux, Bash 4.1 veya üstü (RHEL 9'da 5.1), Docker Engine ve Docker Compose eklentisi.
+- Host araçları: `flock` (util-linux), `getent`, `groupadd`, `usermod`. Python gerekmez; toolkit'in
+  Python kodu imajın içinde ağsız çalışır.
+- Dosya sistemi POSIX ACL desteklemelidir (ext4, xfs). Ayrı bir ACL paketi gerekmez.
+- x86-64 sunucuda işlemci x86-64-v2 komut setlerini (SSE4.2, POPCNT) desteklemelidir. Sanal makinede CPU
+  tipi `host` veya `x86-64-v2-AES` olmalıdır (`kvm64` ve `qemu64` yetmez). CPU tipi değiştiğinde VM
+  kapatılıp açılır; yeniden başlatmak yetmez.
+- Docker'ın SELinux desteği (`selinux-enabled`) kapalı olmalıdır; Docker'da varsayılan budur. Host
+  SELinux `Enforcing` modunda olabilir. Ayar açıksa `prepare-installation.sh` ve
+  `./deploy.sh check-requirements` hata verir ve kapatma komutlarını yazar.
+- Docker rootful çalışmalıdır. Rootless Docker ile ortak `datarul` grubu kullanılamaz.
+- Kurumun registry'sine (ör. Nexus) `docker login` yapılmış, kurum CA'sı Docker'a tanıtılmış olmalıdır.
+  Kurulum script'leri login yapmaz ve kimlik bilgisi istemez.
+- Docker ve containerd veri dizinleri yeterli boş alanı olan diskte bulunmalıdır.
+
+## Dizin düzeni
 
 Kurumun ayırdığı disk altında standart düzen:
 
 ```text
 /data/datarul/
 ├── install/
-│   ├── deploy.sh       tek giriş: ./deploy.sh <komut>
-│   ├── .env            kurulum ayarları ve secret'lar
-│   ├── mapping.yaml    imaj sürümleri
-│   ├── toolkit/        Datarul tarafından yönetilir, her sürümde bütünüyle yenilenir
-│   └── state/          sertifika, TLS, log ve çalışma durumu; sürüm yükseltmesi dokunmaz
+│   ├── bootstrap.sh            toolkit'i imajdan çıkarır
+│   ├── deploy.sh               tek giriş: ./deploy.sh <komut>
+│   ├── update-image-versions.sh
+│   ├── .env                    kurulum ayarları ve secret'lar
+│   ├── mapping.yaml            imaj adresleri ve sürümleri
+│   ├── toolkit/                Datarul tarafından yönetilir, her sürümde bütünüyle yenilenir
+│   └── state/                  sertifika, TLS, log ve çalışma durumu; sürüm yükseltmesi dokunmaz
 ├── uploads/
 └── backups/
 ```
 
-1. Docker ve Compose, yeterli disk, registry CA güveni ve erişim yetkileri hazırlanır.
-2. Datarul'un verdiği `prepare-installation.sh`, yönetici tarafından çalıştırılır:
+## İlk kurulum
 
-   ```bash
-   sudo ./prepare-installation.sh --user mert --user ozlem
-   ```
-
-   Script disk önerisini onaya sunar. Tahsis edilmiş bir dizin için `--root /data/datarul --fresh` kullanın.
-   Önce `--check` (salt kontrol) veya `--dry-run` (çalıştırılacak komutların listesi) ile planı görebilirsiniz.
-   Tek kullanıcıda da `datarul` grubu kullanılır. Kullanıcılar üyelik sonrası SSH oturumlarını yeniden açar.
-   Docker/containerd veri dizinlerinin yeterli diskte bulunması ayrıca kontrol edilmelidir.
-3. Kullanılacak registry'ye `docker login` yapılır; kaynak registry token'ı bootstrap tarafından sorulmaz.
-4. Datarul'un verdiği **sürümü sabit** toolkit referansı ile scriptler çıkarılır:
-
-   ```bash
-   ./bootstrap.sh '<registry>/datarul/setup-tui:<version>@sha256:<digest>' /data/datarul/install
-   ```
-
-Sürümü sabit (`X.Y.Z` ya da `sha-<commit>` tag'li, ya da digest taşıyan) imaj yerelde varsa indirilmez ve
-registry'ye gidilmez; digest verildiyse yerel imajın digest'i de aynı olmalıdır. Kanal tag'i (`latest`, `dev`)
-ve tag'siz referans digest taşımıyorsa her çağrıda indirilir.
-
-Bootstrap yalnız imajı alır ve export eder; ayar sihirbazı, grup hazırlığı veya deploy başlatmaz.
-`.env`, `mapping.yaml`, sertifikalar ve mevcut kullanıcı verileri export ile değiştirilmemelidir.
-
-Sonraki işlemler seçilen kökün `install/` dizininde `./deploy.sh` ile yürütülür:
+Datarul'un verdiği toolkit imajı referansını bir değişkene yazın. Sürümü sabit bir tag
+(`1.0.<n>`) ya da `:<sürüm>@sha256:<digest>` biçimini kullanın:
 
 ```bash
-./deploy.sh set-env        # ayarlar; mapping.yaml yoksa onaylı imaj etiketlerini sorar
-./deploy.sh install-infra  # ilk kurulumda veritabanı, RabbitMQ ve Redis
-./deploy.sh run            # etkin uygulamaların tam dağıtımı
-./deploy.sh help           # bütün komutlar
+IMG='<registry>/datarulplatform/setup-tui:<sürüm>'
+docker pull "$IMG"
 ```
+
+### 1. Grup ve dizinleri hazırlayın (yönetici)
+
+`prepare-installation.sh` dosyasını imajdan alın ve yönetici olarak çalıştırın. `--user` ile kurulumu
+yönetecek her operatörü verin:
+
+```bash
+docker run --rm --network none "$IMG" print prepare-installation > prepare-installation.sh
+sudo bash prepare-installation.sh --image "$IMG" --root /data/datarul --user ayse --user mehmet --fresh
+```
+
+Script önce planı gösterir ve onay ister. Planı değişiklik yapmadan görmek için `--check` (yalnız
+kontrol) veya `--dry-run` (çalışacak komutların listesi) kullanabilirsiniz. `--root` verilmezse
+`df -h` çıktısını gösterir ve en çok boş alanı olan yerel diski önerir.
+
+Script şunları yapar:
+
+- `datarul` grubunu oluşturur ve operatörleri bu gruba ekler.
+- Kökte `install/`, `install/state/`, `uploads/` ve `backups/` dizinlerini ortak grup izinleriyle
+  hazırlar. `uploads/` uygulamanın kullanıcısına (UID 1500) verilir.
+- Yeni kurulumda (`--fresh` veya disk önerisi) her operatörün `~/datarul` bağlantısını kurulum köküne
+  yönlendirir. Bu yolda başka bir dosya veya dizin varsa hiçbir değişiklik yapmadan durur.
+
+Dosya işlemleri `--image` ile verilen imajda ağsız çalışır; container'a yalnız kurulum kökünün üst
+dizini bağlanır. Script aynı girdilerle tekrar çalıştırılabilir.
+
+### 2. Toolkit'i çıkarın (operatör)
+
+Grup üyeliğinin geçerli olması için operatör SSH oturumunu kapatıp yeniden açar. Ardından operatör
+kullanıcısıyla:
+
+```bash
+docker run --rm --network none "$IMG" print bootstrap > /data/datarul/install/bootstrap.sh
+bash /data/datarul/install/bootstrap.sh "$IMG" /data/datarul/install
+```
+
+`bootstrap.sh` yalnız toolkit imajını alır ve `install/` dizinine çıkarır. Login, ayar sihirbazı veya
+deploy çalıştırmaz. Sabit sürüm ya da digest yerelde varsa imaj yeniden indirilmez.
+
+### 3. Ayarlar ve ilk dağıtım
+
+Sonraki işlemler `install/` dizininde `./deploy.sh` ile yapılır:
+
+```bash
+cd /data/datarul/install
+./deploy.sh set-env              # ayarlar; mapping.yaml yoksa imaj sürümlerini sorar
+./deploy.sh check-requirements   # host, ayar ve imaj ön koşulları
+./deploy.sh install-infra        # ilk kurulumda veritabanı, RabbitMQ ve Redis
+./deploy.sh run                  # uygulamaların tam dağıtımı
+./deploy.sh help                 # bütün komutlar
+```
+
+Sertifikalar `state/cert/`, TLS dosyaları `state/ssl/` altına konur.
 
 ## Toolkit güncellemesi
 
 Kurulu toolkit sürümü `mapping.yaml` dosyasındaki `images.toolkit` girdisidir. Yeni sürüm için bu
-girdinin `tag` ve `digest` değerleri Datarul'un verdiği değerlerle güncellenir, ardından `install/`
-dizininde argümansız bootstrap çalıştırılır:
+girdinin `tag` (ve varsa `digest`) değerini Datarul'un verdiği değerle güncelleyin, ardından `install/`
+dizininde bootstrap'ı argümansız çalıştırın:
 
 ```bash
-git pull           # depo klonuysa: bootstrap.sh ve README güncellemesi
-./bootstrap.sh     # referansı mapping.yaml'dan okur (target, yoksa source; tag; digest)
+./bootstrap.sh
 ```
 
-`mapping.yaml` yoksa veya `images.toolkit` eksikse bootstrap çıkış 2 ile durur; ilk kurulumda referans
-ve dizin açıkça verilir.
+Her güncelleme `toolkit/` dizinini ve kökteki `bootstrap.sh`, `deploy.sh`,
+`update-image-versions.sh` dosyalarını imajdakiyle yeniler. `.env`, `mapping.yaml`, `state/` ve kullanıcı
+verileri değişmez.
 
-Sertifikalar `state/cert/`, TLS dosyaları `state/ssl/` altına konur.
-Registry'ye erişim, gerekli credential'lar ve host ön koşulları kurum tarafından sağlanır.
+## Önceki kurulumlar
+
+Önceden `install/` dizini bu deponun klonu olabiliyordu ve `bootstrap.sh` buradan alınıyordu. Artık
+`bootstrap.sh` toolkit imajındadır; mevcut kurulumda `./bootstrap.sh` ile yapılan ilk güncelleme onu
+da yeniler. Kurulum dizinindeki `.git` klasörü artık kullanılmaz; bu dizinde `git pull` çalıştırmayın.
